@@ -34,12 +34,19 @@ jobs:
           api.verbose = False
           endpoints = api.load_configured_endpoints()
           api.validate_endpoints(endpoints, required=REPORTS.values())
-          for i, endpoint in enumerate(endpoints, start=1):
-              payload = api._fetch_page(endpoint.api_key, 0)
-              results = payload.get('results', payload) if isinstance(payload, dict) else payload
-              results = results.get('items', results) if isinstance(results, dict) else results
-              if not isinstance(results, list) or len(results) > api.page_size or any(not isinstance(row, dict) or not row for row in results):
-                  raise RuntimeError(f'COMET report {i}: invalid response shape')
-              print(f'COMET report {i}/{len(endpoints)}: page accepted')
-          print(f'COMET env preflight passed: {len(endpoints)} reports')
+          import pandas as pd
+          from scouting.comet_ingest.db_pipeline import SPECS, clean_df
+
+          api.page_size = 1000
+          api.max_pages = 10
+          matches = next(endpoint for endpoint in endpoints if endpoint.slug == REPORTS['partidos'])
+          frame = clean_df(api.fetch_report(matches.api_key), SPECS['partidos'])
+          season = frame[frame['season'].astype(str).str.strip() == '2026']
+          last_match = pd.to_datetime(season['matchDate'], errors='coerce', utc=True).max()
+          last_update = pd.to_datetime(season['lastupdateddatetime'], errors='coerce', utc=True).max()
+          print(f'COMET calendar 2026: matches={len(season)} latest_match={last_match} latest_update={last_update}')
+          # Compare with production already published by the 7 December run.
+          if len(season) < 303 or pd.isna(last_update) or last_update < pd.Timestamp('2026-12-07T15:08:41Z'):
+              raise RuntimeError('Recovered match report is older or smaller than the published season')
+          print('COMET current-season coverage passed')
           PY
